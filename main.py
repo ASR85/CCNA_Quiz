@@ -133,7 +133,7 @@ class CCNAQuizMaster(ctk.CTk):
             setattr(self, f"nb_btn_{v}", btn)
 
         # Bouton Lancer
-        ctk.CTkButton(frame, text="🚀 LANCER LE QUIZ", height=60, font=ctk.CTkFont(size=20, weight="bold"),
+        ctk.CTkButton(frame, text="LANCER LE QUIZ", height=60, font=ctk.CTkFont(size=20, weight="bold"),
                       command=self.start_quiz).pack(pady=40, padx=100, fill="x")
 
         # Dernier score
@@ -371,10 +371,10 @@ class CCNAQuizMaster(ctk.CTk):
 
         ctk.CTkButton(frame, text="Changer le fichier JSON", command=self.change_json_file).pack(pady=15)
 
-        ctk.CTkButton(frame, text="💾 Enregistrer les modifications", fg_color="green", height=45,
+        ctk.CTkButton(frame, text="Enregistrer les modifications", fg_color="green", height=45,
                       command=self.save_profile_changes).pack(pady=40)
 
-        ctk.CTkButton(frame, text="💾 Supprimer Tout", fg_color="green", height=45,
+        ctk.CTkButton(frame, text="Supprimer Tout", fg_color="green", height=45,
                       command=self.reinit_config).pack(pady=40)
 
     def change_json_file(self):
@@ -386,6 +386,7 @@ class CCNAQuizMaster(ctk.CTk):
     def reinit_config(self):
         self.config= {}
         self.history= {}
+        print("Je suis là....")
         messagebox.showwarning("Attention","Profil, statistiques et historique réinitialisés!!")
 
     def save_profile_changes(self):
