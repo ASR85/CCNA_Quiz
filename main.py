@@ -1,13 +1,44 @@
-import configparser
+#!/usr/bin/env python3
 import json
 import os
 import random
+import sys
 from datetime import datetime
 import customtkinter as ctk
 from tkinter import filedialog, messagebox
 
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("green")
+
+# avec pyinstaller, __file__ pointe dans un dossier temporaire, d'où ce test
+if getattr(sys, "frozen", False):
+    APP_DIR = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    APP_DIR = os.path.dirname(os.path.abspath(__file__))
+
+CONFIG_FILE = os.path.join(APP_DIR, "config.json")
+HISTORY_FILE = os.path.join(APP_DIR, "historique.json")
+NB_CHOICES = [10, 20, 30, 40, 50, 100]
+
+
+# renvoie une liste/un dict vide si le fichier manque ou est cassé
+def lire_json(path, expected_type):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, expected_type):
+            return data
+    except (OSError, ValueError):
+        pass
+    return expected_type()
+
+
+def ecrire_json(path, data):
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except OSError as e:
+        messagebox.showerror("Erreur", f"Sauvegarde impossible :\n{e}")
 
 
 class CCNAQuizMaster(ctk.CTk):
@@ -16,61 +47,64 @@ class CCNAQuizMaster(ctk.CTk):
         self.title("CCNA Quiz Master • v2.0")
         self.geometry("1024x768")
         self.minsize(1000, 650)
-        # Variables
-        self.config = self.load_config()
+
+        self.profil = lire_json(CONFIG_FILE, dict)
+        self.history = lire_json(HISTORY_FILE, list)
         self.all_questions = []
         self.session_questions = []
         self.user_answers = []
         self.current_index = 0
         self.score = 0
-        self.history = self.load_history()
 
-        # UI principale avec onglets
         self.tabview = ctk.CTkTabview(self, corner_radius=20)
         self.tabview.pack(fill="both", expand=True, padx=20, pady=20)
-
         self.tab_home = self.tabview.add("Accueil")
         self.tab_stats = self.tabview.add("Statistiques")
         self.tab_profile = self.tabview.add("Profil")
 
-        self.build_home_tab()
-        self.build_stats_tab()
-        self.build_profile_tab()
+        self.onglet_accueil()
+        self.onglet_stats()
+        self.onglet_profil()
+        self.maj_accueil()
 
-        if not self.config:
-            self.show_profile_setup()
-        else:
-            self.update_user_info()
+        if not self.profil:
+            self.after(200, self.creer_profil)
 
-    def load_config(self):
-        if os.path.exists("config.json"):
-            with open("config.json", "r", encoding="utf-8") as f:
-                return json.load(f)
-        return None
+    def sauver_profil(self):
+        ecrire_json(CONFIG_FILE, self.profil)
 
-    def save_config(self):
-        with open("config.json", "w", encoding="utf-8") as f:
-            json.dump(self.config, f, ensure_ascii=False, indent=2)
+    def sauver_historique(self):
+        ecrire_json(HISTORY_FILE, self.history)
 
-    def load_history(self):
-        if os.path.exists("historique.json"):
-            with open("historique.json", "r", encoding="utf-8") as f:
-                return json.load(f)
-        return []
+    # sous linux le grab_set plante si la fenêtre n'est pas encore affichée, on réessaie
+    def bloquer_fenetre(self, window):
+        if not window.winfo_exists():
+            return
+        try:
+            window.grab_set()
+        except Exception:
+            window.after(100, lambda: self.bloquer_fenetre(window))
 
-    def save_history(self):
-        with open("historique.json", "w", encoding="utf-8") as f:
-            json.dump(self.history, f, ensure_ascii=False, indent=2)
+    # titre de la fenêtre + message de bienvenue
+    def maj_accueil(self):
+        prenom = self.profil.get("prenom", "")
+        nom = self.profil.get("nom", "")
+        self.title(f"CCNA Quiz Master • {prenom} {nom}" if prenom else "CCNA Quiz Master • v2.0")
+        self.hello_label.configure(text=f"Bonjour {prenom or 'Utilisateur'}")
 
-    def update_user_info(self):
-        self.title(f"CCNA Quiz Master • {self.config['prenom']} {self.config['nom']}")
+    def remplir_champs_profil(self):
+        for entry, key in ((self.prenom_entry, "prenom"), (self.nom_entry, "nom")):
+            entry.delete(0, "end")
+            entry.insert(0, self.profil.get(key, ""))
+        self.db_label.configure(text=self.profil.get("db_path") or "Non défini")
 
-    # ====================== ÉCRAN DE CRÉATION DE PROFIL ======================
-    def show_profile_setup(self):
+    # fenêtre du premier lancement
+    def creer_profil(self):
         setup_win = ctk.CTkToplevel(self)
         setup_win.title("Création de Profil")
-        setup_win.geometry("500x420")
-        setup_win.grab_set()
+        setup_win.geometry("500x480")
+        setup_win.transient(self)
+        setup_win.after(200, lambda: self.bloquer_fenetre(setup_win))
 
         ctk.CTkLabel(
             setup_win,
@@ -88,112 +122,107 @@ class CCNAQuizMaster(ctk.CTk):
 
         path_var = ctk.StringVar()
 
-        def browse_json():
-            file = filedialog.askopenfilename(filetypes=[("Fichiers JSON", "*.json")])
+        def choisir_fichier():
+            file = filedialog.askopenfilename(
+                parent=setup_win,
+                initialdir=APP_DIR,
+                filetypes=[("Fichiers JSON", "*.json")],
+            )
             if file:
                 path_var.set(file)
 
         ctk.CTkButton(
             setup_win,
             text="Choisir le fichier questions CCNA (.json)",
-            command=browse_json,
+            command=choisir_fichier,
             width=400,
         ).pack(pady=20, padx=40)
-        ctk.CTkLabel(setup_win, textvariable=path_var, text_color="lightblue").pack(
-            pady=5
-        )
+        ctk.CTkLabel(
+            setup_win, textvariable=path_var, text_color="lightblue", wraplength=440
+        ).pack(pady=5)
 
-        def valider():
-            if (
-                prenom_entry.get().strip()
-                and nom_entry.get().strip()
-                and path_var.get()
-            ):
-                self.config = {
-                    "prenom": prenom_entry.get().strip(),
-                    "nom": nom_entry.get().strip(),
-                    "db_path": path_var.get(),
-                }
-                self.save_config()
-                self.update_user_info()
-                setup_win.destroy()
-                messagebox.showinfo(
-                    "Succès", f"Profil créé pour {self.config['prenom']} !"
-                )
-            else:
+        def valider_profil():
+            prenom = prenom_entry.get().strip()
+            nom = nom_entry.get().strip()
+            if not (prenom and nom and path_var.get()):
                 messagebox.showerror("Erreur", "Tous les champs sont obligatoires !")
+                return
+            self.profil = {"prenom": prenom, "nom": nom, "db_path": path_var.get()}
+            self.sauver_profil()
+            self.maj_accueil()
+            self.remplir_champs_profil()
+            setup_win.destroy()
+            messagebox.showinfo("Succès", f"Profil créé pour {prenom} !")
 
         ctk.CTkButton(
             setup_win,
             text="Créer mon profil",
-            command=valider,
+            command=valider_profil,
             fg_color="green",
             height=40,
             font=ctk.CTkFont(size=16),
-        ).pack(pady=30)
+        ).pack(pady=20)
 
-    # ====================== ONGLET ACCUEIL ======================
-    def build_home_tab(self):
+    # --- Accueil ---
+    def onglet_accueil(self):
         frame = ctk.CTkFrame(self.tab_home)
         frame.pack(fill="both", expand=True, padx=30, pady=30)
 
-        ctk.CTkLabel(
-            frame,
-            text=f"Bonjour {self.config.get('prenom', 'Utilisateur')} 👋",
-            font=ctk.CTkFont(size=28, weight="bold"),
-        ).pack(pady=(0, 10))
+        self.hello_label = ctk.CTkLabel(
+            frame, text="", font=ctk.CTkFont(size=28, weight="bold")
+        )
+        self.hello_label.pack(pady=(0, 10))
 
         ctk.CTkLabel(
             frame, text="Prêt à progresser en CCNA ?", font=ctk.CTkFont(size=18)
         ).pack(pady=10)
 
-        # Sélection nombre de questions
         ctk.CTkLabel(
             frame, text="Nombre de questions :", font=ctk.CTkFont(size=16)
         ).pack(anchor="w", pady=(30, 8))
 
         self.nb_var = ctk.IntVar(value=20)
-        values = [10, 20, 30, 40, 50, 100]
-
         btn_frame = ctk.CTkFrame(frame, fg_color="transparent")
         btn_frame.pack(pady=10)
 
-        for v in values:
+        self.nb_buttons = {}
+        for v in NB_CHOICES:
             btn = ctk.CTkButton(
                 btn_frame,
                 text=str(v),
                 width=60,
                 height=40,
-                fg_color="gray20" if v != 20 else "blue",
-                command=lambda x=v: self.set_nb_questions(x),
+                fg_color="blue" if v == 20 else "gray20",
+                command=lambda x=v: self.choisir_nombre(x),
             )
             btn.pack(side="left", padx=5)
-            setattr(self, f"nb_btn_{v}", btn)
+            self.nb_buttons[v] = btn
 
-        # Bouton Lancer
         ctk.CTkButton(
             frame,
             text="LANCER LE QUIZ",
             height=60,
             font=ctk.CTkFont(size=20, weight="bold"),
-            command=self.start_quiz,
+            command=self.lancer_quiz,
         ).pack(pady=40, padx=100, fill="x")
 
-        # Dernier score
         self.last_score_label = ctk.CTkLabel(frame, text="", font=ctk.CTkFont(size=16))
         self.last_score_label.pack(pady=20)
+        self.afficher_dernier_score()
 
-        self.refresh_last_score()
-
-    def set_nb_questions(self, n):
+    def choisir_nombre(self, n):
         self.nb_var.set(n)
-        for v in [10, 20, 30, 40, 50, 100]:
-            btn = getattr(self, f"nb_btn_{v}")
+        for v, btn in self.nb_buttons.items():
             btn.configure(fg_color="blue" if v == n else "gray20")
 
-    def start_quiz(self):
+    # on relit le JSON à chaque fois, pratique si j'ajoute des questions
+    def lancer_quiz(self):
+        if not self.profil.get("db_path"):
+            self.creer_profil()
+            return
         try:
-            with open(self.config["db_path"], "r", encoding="utf-8") as f:
+            path = os.path.join(APP_DIR, self.profil["db_path"])
+            with open(path, "r", encoding="utf-8-sig") as f:
                 self.all_questions = json.load(f)
         except Exception as e:
             messagebox.showerror(
@@ -202,9 +231,7 @@ class CCNAQuizMaster(ctk.CTk):
             return
 
         if not self.all_questions:
-            messagebox.showerror(
-                "Erreur", "Le fichier JSON ne contient aucune question."
-            )
+            messagebox.showerror("Erreur", "Le fichier JSON ne contient aucune question.")
             return
 
         nb = min(self.nb_var.get(), len(self.all_questions))
@@ -215,23 +242,21 @@ class CCNAQuizMaster(ctk.CTk):
 
         self.quiz_window = ctk.CTkToplevel(self)
         self.quiz_window.title("Quiz CCNA en cours")
-        self.quiz_window.geometry("1280X800")
-        self.quiz_window.grab_set()
+        self.quiz_window.geometry("1280x800")
+        self.quiz_window.after(200, lambda w=self.quiz_window: self.bloquer_fenetre(w))
+        self.afficher_question()
 
-        self.build_quiz_ui()
-
-    def build_quiz_ui(self):
+    # on vide la fenêtre et on redessine tout
+    def afficher_question(self):
         for widget in self.quiz_window.winfo_children():
             widget.destroy()
 
         q = self.session_questions[self.current_index]
 
-        # En-tête
         header = ctk.CTkFrame(self.quiz_window, height=80)
         header.pack(fill="x", padx=20, pady=20)
         header.pack_propagate(False)
 
-        progress = (self.current_index / len(self.session_questions)) * 100
         ctk.CTkLabel(
             header,
             text=f"Question {self.current_index + 1} / {len(self.session_questions)}",
@@ -239,11 +264,14 @@ class CCNAQuizMaster(ctk.CTk):
         ).pack(side="left", padx=20)
 
         prog_bar = ctk.CTkProgressBar(header, width=500)
-        prog_bar.set(progress / 100)
+        prog_bar.set(self.current_index / len(self.session_questions))
         prog_bar.pack(side="left", padx=20, fill="x", expand=True)
 
-        # Question
-        q_frame = ctk.CTkFrame(self.quiz_window)
+        # boutons placés avant la question sinon ils sortent de l'écran
+        nav = ctk.CTkFrame(self.quiz_window)
+        nav.pack(side="bottom", fill="x", padx=40, pady=20)
+
+        q_frame = ctk.CTkScrollableFrame(self.quiz_window)
         q_frame.pack(fill="both", expand=True, padx=40, pady=20)
 
         ctk.CTkLabel(
@@ -254,32 +282,23 @@ class CCNAQuizMaster(ctk.CTk):
             justify="left",
         ).pack(pady=30, anchor="w")
 
-        # Propositions
         for prop in q["propositions"]:
-            btn = ctk.CTkButton(
+            selected = self.user_answers[self.current_index] == prop
+            ctk.CTkButton(
                 q_frame,
                 text=prop,
                 height=55,
                 anchor="w",
-                fg_color="gray20",
+                fg_color="blue" if selected else "gray20",
                 hover_color="blue",
-                command=lambda p=prop: self.select_answer(p),
-            )
-            btn.pack(pady=8, padx=20, fill="x")
-
-            # Marquer la sélection précédente
-            if self.user_answers[self.current_index] == prop:
-                btn.configure(fg_color="blue")
-
-        # Navigation
-        nav = ctk.CTkFrame(self.quiz_window)
-        nav.pack(fill="x", padx=40, pady=20)
+                command=lambda p=prop: self.choisir_reponse(p),
+            ).pack(pady=8, padx=20, fill="x")
 
         ctk.CTkButton(
             nav,
             text="← Précédent",
             width=150,
-            command=self.prev_question,
+            command=self.question_precedente,
             state="normal" if self.current_index > 0 else "disabled",
         ).pack(side="left")
 
@@ -289,48 +308,48 @@ class CCNAQuizMaster(ctk.CTk):
             else "Suivant →"
         )
         ctk.CTkButton(
-            nav, text=txt, width=200, fg_color="green", command=self.next_question
+            nav, text=txt, width=200, fg_color="green", command=self.question_suivante
         ).pack(side="right")
 
-    def select_answer(self, choice):
+    def choisir_reponse(self, choice):
         self.user_answers[self.current_index] = choice
-        self.build_quiz_ui()  # Rafraîchir pour montrer la sélection
+        self.afficher_question()
 
-    def next_question(self):
+    def question_suivante(self):
         if self.current_index < len(self.session_questions) - 1:
             self.current_index += 1
-            self.build_quiz_ui()
+            self.afficher_question()
         else:
-            self.finish_quiz()
+            self.terminer_quiz()
 
-    def prev_question(self):
+    def question_precedente(self):
         if self.current_index > 0:
             self.current_index -= 1
-            self.build_quiz_ui()
+            self.afficher_question()
 
-    def finish_quiz(self):
+    # calcul du score et ajout en tête de l'historique
+    def terminer_quiz(self):
         self.score = sum(
             1
             for i, q in enumerate(self.session_questions)
             if self.user_answers[i] == q["reponse_correcte"]
         )
-
         percent = round((self.score / len(self.session_questions)) * 100, 1)
 
-        # Sauvegarde historique
-        entry = {
-            "date": datetime.now().strftime("%d/%m/%Y %H:%M"),
-            "total": len(self.session_questions),
-            "score": self.score,
-            "pourcentage": f"{percent}%",
-        }
-        self.history.insert(0, entry)
-        self.save_history()
-
+        self.history.insert(
+            0,
+            {
+                "date": datetime.now().strftime("%d/%m/%Y %H:%M"),
+                "total": len(self.session_questions),
+                "score": self.score,
+                "pourcentage": f"{percent}%",
+            },
+        )
+        self.sauver_historique()
         self.quiz_window.destroy()
-        self.show_results(percent)
+        self.afficher_resultats(percent)
 
-    def show_results(self, percent):
+    def afficher_resultats(self, percent):
         result_win = ctk.CTkToplevel(self)
         result_win.title("Résultats du Quiz")
         result_win.geometry("1100x750")
@@ -342,7 +361,13 @@ class CCNAQuizMaster(ctk.CTk):
             text_color="green",
         ).pack(pady=30)
 
-        # Tableau détaillé
+        ctk.CTkButton(
+            result_win,
+            text="Retour au menu principal",
+            height=50,
+            command=result_win.destroy,
+        ).pack(side="bottom", pady=20)
+
         scroll = ctk.CTkScrollableFrame(result_win)
         scroll.pack(fill="both", expand=True, padx=40, pady=20)
 
@@ -350,9 +375,9 @@ class CCNAQuizMaster(ctk.CTk):
             correct = q["reponse_correcte"]
             user = self.user_answers[i]
             is_ok = user == correct
-
             color = "green" if is_ok else "red"
-            icon = "✅" if is_ok else "❌"
+            # pas d'emojis, Tk les gère mal sous linux
+            icon = "✔" if is_ok else "✘"
 
             frame = ctk.CTkFrame(scroll)
             frame.pack(fill="x", pady=8, padx=10)
@@ -366,7 +391,6 @@ class CCNAQuizMaster(ctk.CTk):
             ctk.CTkLabel(
                 frame, text=q["question"], wraplength=950, justify="left"
             ).pack(anchor="w", padx=15)
-
             ctk.CTkLabel(
                 frame, text=f"Votre réponse : {user or 'Aucune'}", text_color=color
             ).pack(anchor="w", padx=15)
@@ -374,23 +398,16 @@ class CCNAQuizMaster(ctk.CTk):
                 anchor="w", padx=15
             )
 
-        ctk.CTkButton(
-            result_win,
-            text="Retour au menu principal",
-            height=50,
-            command=result_win.destroy,
-        ).pack(pady=20)
+        self.afficher_dernier_score()
+        self.actualiser_stats()
 
-        self.refresh_last_score()
-        self.refresh_stats_tab()
-
-    # ====================== ONGLET STATISTIQUES ======================
-    def build_stats_tab(self):
+    # --- Statistiques ---
+    def onglet_stats(self):
         self.stats_frame = ctk.CTkFrame(self.tab_stats)
         self.stats_frame.pack(fill="both", expand=True, padx=35, pady=35)
-        self.refresh_stats_tab()
+        self.actualiser_stats()
 
-    def refresh_stats_tab(self):
+    def actualiser_stats(self):
         for widget in self.stats_frame.winfo_children():
             widget.destroy()
 
@@ -402,20 +419,15 @@ class CCNAQuizMaster(ctk.CTk):
             ).pack(pady=100)
             return
 
-        # Statistiques globales
         total_sessions = len(self.history)
         scores = [float(h["pourcentage"].replace("%", "")) for h in self.history]
-        avg = round(sum(scores) / total_sessions, 1)
-        best = max(scores)
 
         grid = ctk.CTkFrame(self.stats_frame)
         grid.pack(fill="x", pady=30)
+        self.carte_stat(grid, "Sessions", total_sessions, 0)
+        self.carte_stat(grid, "Moyenne", f"{round(sum(scores) / total_sessions, 1)}%", 1)
+        self.carte_stat(grid, "Meilleur", f"{max(scores)}%", 2)
 
-        self.create_stat_card(grid, "Sessions", total_sessions, 0)
-        self.create_stat_card(grid, "Moyenne", f"{avg}%", 1)
-        self.create_stat_card(grid, "Meilleur", f"{best}%", 2)
-
-        # Historique
         ctk.CTkLabel(
             self.stats_frame,
             text="Historique des entraînements",
@@ -425,10 +437,10 @@ class CCNAQuizMaster(ctk.CTk):
         scroll = ctk.CTkScrollableFrame(self.stats_frame)
         scroll.pack(fill="both", expand=True)
 
-        for entry in self.history[:20]:  # 20 derniers
+        # seulement les 20 dernières
+        for entry in self.history[:20]:
             row = ctk.CTkFrame(scroll)
             row.pack(fill="x", pady=6, padx=10)
-
             ctk.CTkLabel(row, text=entry["date"], width=180, anchor="w").pack(
                 side="left", padx=10
             )
@@ -442,20 +454,19 @@ class CCNAQuizMaster(ctk.CTk):
                 font=ctk.CTkFont(weight="bold"),
             ).pack(side="left", padx=20)
 
-    def create_stat_card(self, parent, title, value, col):
+    def carte_stat(self, parent, title, value, col):
         card = ctk.CTkFrame(parent, corner_radius=16)
         card.grid(row=0, column=col, padx=15, sticky="ew")
         parent.grid_columnconfigure(col, weight=1)
-
         ctk.CTkLabel(card, text=title, font=ctk.CTkFont(size=14)).pack(pady=(15, 5))
         ctk.CTkLabel(
             card, text=str(value), font=ctk.CTkFont(size=36, weight="bold")
         ).pack(pady=5)
 
-    # ====================== ONGLET PROFIL ======================
-    def build_profile_tab(self):
-        frame = ctk.CTkFrame(self.tab_profile)
-        frame.pack(fill="both", expand=True, padx=40, pady=40)
+    # --- Profil ---
+    def onglet_profil(self):
+        frame = ctk.CTkScrollableFrame(self.tab_profile)
+        frame.pack(fill="both", expand=True, padx=40, pady=20)
 
         ctk.CTkLabel(
             frame,
@@ -463,68 +474,85 @@ class CCNAQuizMaster(ctk.CTk):
             font=ctk.CTkFont(size=24, weight="bold"),
         ).pack(pady=20)
 
-        # Prénom & Nom
         ctk.CTkLabel(frame, text="Prénom").pack(anchor="w", padx=20)
         self.prenom_entry = ctk.CTkEntry(frame, width=400)
         self.prenom_entry.pack(pady=8, padx=20)
-        self.prenom_entry.insert(0, self.config.get("prenom", ""))
 
         ctk.CTkLabel(frame, text="Nom").pack(anchor="w", padx=20)
         self.nom_entry = ctk.CTkEntry(frame, width=400)
         self.nom_entry.pack(pady=8, padx=20)
-        self.nom_entry.insert(0, self.config.get("nom", ""))
 
-        # Fichier JSON
         ctk.CTkLabel(frame, text="Fichier de questions").pack(
             anchor="w", padx=20, pady=(20, 5)
         )
-        self.db_label = ctk.CTkLabel(
-            frame, text=self.config.get("db_path", "Non défini"), text_color="lightblue"
-        )
+        self.db_label = ctk.CTkLabel(frame, text="", text_color="lightblue")
         self.db_label.pack(anchor="w", padx=20)
 
         ctk.CTkButton(
-            frame, text="Changer le fichier JSON", command=self.change_json_file
+            frame, text="Changer le fichier JSON", command=self.changer_fichier
         ).pack(pady=15)
-
         ctk.CTkButton(
             frame,
             text="Enregistrer les modifications",
             fg_color="green",
             height=45,
-            command=self.save_profile_changes,
-        ).pack(pady=40)
-
+            command=self.enregistrer_profil,
+        ).pack(pady=20)
         ctk.CTkButton(
             frame,
             text="Supprimer Tout",
-            fg_color="green",
+            fg_color="red",
+            hover_color="darkred",
             height=45,
-            command=self.reinit_config,
-        ).pack(pady=40)
+            command=self.tout_supprimer,
+        ).pack(pady=20)
 
-    def change_json_file(self):
-        file = filedialog.askopenfilename(filetypes=[("JSON", "*.json")])
+        self.remplir_champs_profil()
+
+    def changer_fichier(self):
+        file = filedialog.askopenfilename(
+            initialdir=APP_DIR, filetypes=[("JSON", "*.json")]
+        )
         if file:
-            self.config["db_path"] = file
+            self.profil["db_path"] = file
             self.db_label.configure(text=file)
 
-    def reinit_config(self):
-        self.config = {}
-        self.history = {}
-        print("Je suis là....")
-        messagebox.showwarning(
-            "Attention", "Profil, statistiques et historique réinitialisés!!"
-        )
+    # efface les deux fichiers puis repart de zéro
+    def tout_supprimer(self):
+        if not messagebox.askyesno(
+            "Confirmation", "Supprimer le profil, les statistiques et l'historique ?"
+        ):
+            return
+        try:
+            for path in (CONFIG_FILE, HISTORY_FILE):
+                if os.path.exists(path):
+                    os.remove(path)
+        except OSError as e:
+            messagebox.showerror("Erreur", f"Suppression impossible :\n{e}")
+            return
 
-    def save_profile_changes(self):
-        self.config["prenom"] = self.prenom_entry.get().strip()
-        self.config["nom"] = self.nom_entry.get().strip()
-        self.save_config()
-        self.update_user_info()
+        self.profil = {}
+        self.history = []
+        self.remplir_champs_profil()
+        self.maj_accueil()
+        self.afficher_dernier_score()
+        self.actualiser_stats()
+        messagebox.showinfo("Réinitialisation", "Toutes les données ont été supprimées.")
+        self.creer_profil()
+
+    def enregistrer_profil(self):
+        prenom = self.prenom_entry.get().strip()
+        nom = self.nom_entry.get().strip()
+        if not (prenom and nom):
+            messagebox.showerror("Erreur", "Le prénom et le nom sont obligatoires !")
+            return
+        self.profil["prenom"] = prenom
+        self.profil["nom"] = nom
+        self.sauver_profil()
+        self.maj_accueil()
         messagebox.showinfo("Succès", "Profil mis à jour !")
 
-    def refresh_last_score(self):
+    def afficher_dernier_score(self):
         if not self.history:
             self.last_score_label.configure(text="Aucun quiz terminé")
             return
